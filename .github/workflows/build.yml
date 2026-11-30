@@ -140,8 +140,24 @@ jobs:
           grep -E "^CONFIG_(MODULES|LTO_|CFI_CLANG)" out/.config
 
           make "${MAKEARGS[@]}" -j"$(nproc)" Image.gz modules 2>&1 | tee build.log
-          # Device trees (MT6855); non-fatal so the kernel image is still released
-          make "${MAKEARGS[@]}" -j"$(nproc)" dtbs 2>&1 | tee -a build.log || true
+
+          # Device trees: MTK's dts aren't in the kernel Makefile (Motorola's Android build
+          # compiles them separately), so build them directly with cpp + the kernel's dtc.
+          # Non-fatal so the kernel image is still released.
+          DTS=arch/arm64/boot/dts/mediatek
+          mkdir -p out/dts-out
+          for n in mt6855 mt6855-${{ inputs.device }}-dvt-overlay mt6855-${{ inputs.device }}-evb-overlay; do
+            if [ -f "$DTS/$n.dts" ]; then
+              ext=dtb; case "$n" in *overlay) ext=dtbo ;; esac
+              cpp -nostdinc -undef -D__DTS__ -x assembler-with-cpp \
+                  -I include -I arch/arm64/boot/dts -I "$DTS" "$DTS/$n.dts" \
+                | out/scripts/dtc/dtc -@ -I dts -O dtb -Wno-unit_address_vs_reg \
+                    -o "out/dts-out/$n.$ext" - 2>> dtb.log \
+                && echo "built $n.$ext" || echo "FAILED $n (see dtb.log)"
+            else
+              echo "skip (missing) $DTS/$n.dts"
+            fi
+          done
           ccache -s
 
       - name: Package
@@ -149,13 +165,13 @@ jobs:
         run: |
           mkdir -p ../artifacts
           cp out/arch/arm64/boot/Image* ../artifacts/ 2>/dev/null || true
-          cp out/arch/arm64/boot/dts/mediatek/mt6855*.dtb* ../artifacts/ 2>/dev/null || true
+          cp out/dts-out/* ../artifacts/ 2>/dev/null || true
           find out -name '*.ko' -exec cp {} ../artifacts/ \; 2>/dev/null || true
           cp out/.config ../artifacts/config
           cd ../artifacts && zip -r ../kernel-build.zip .
 
-      - name: Upload build logs on failure
-        if: failure()
+      - name: Upload build logs
+        if: always()
         uses: actions/upload-artifact@v4
         with:
           name: build-log
@@ -163,6 +179,7 @@ jobs:
             src/build.log
             src/merge.log
             src/olddefconfig.log
+            src/dtb.log
 
       - name: Publish build to release
         uses: softprops/action-gh-release@v2
