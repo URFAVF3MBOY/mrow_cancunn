@@ -118,7 +118,12 @@ jobs:
           make "${MAKEARGS[@]}" olddefconfig
 
           make "${MAKEARGS[@]}" -j"$(nproc)" Image.gz modules 2>&1 | tee build.log
-          make "${MAKEARGS[@]}" -j"$(nproc)" dtbs 2>&1 | tee -a build.log || true
+          # cancunn = MT6855: base platform DTB + per-device overlays
+          make "${MAKEARGS[@]}" -j"$(nproc)" \
+            mediatek/mt6855.dtb \
+            mediatek/mt6855-cancunn-dvt-overlay.dtbo \
+            mediatek/mt6855-cancunn-evb-overlay.dtbo 2>&1 | tee -a build.log \
+            || make "${MAKEARGS[@]}" -j"$(nproc)" dtbs 2>&1 | tee -a build.log || true
           ccache -s
 
       - name: Package
@@ -126,7 +131,7 @@ jobs:
         run: |
           mkdir -p ../artifacts
           cp out/arch/arm64/boot/Image* ../artifacts/ 2>/dev/null || true
-          cp out/arch/arm64/boot/dts/mediatek/*.dtb ../artifacts/ 2>/dev/null || true
+          cp out/arch/arm64/boot/dts/mediatek/mt6855*.dtb* ../artifacts/ 2>/dev/null || true
           find out -name '*.ko' -exec cp {} ../artifacts/ \; 2>/dev/null || true
           cp out/.config ../artifacts/config
           cd ../artifacts && zip -r ../kernel-build.zip .
