@@ -3,10 +3,20 @@ name: Build kernel
 on:
   workflow_dispatch:
     inputs:
+      base_defconfig:
+        description: "Base (GKI) defconfig"
+        required: true
+        default: "gki_defconfig"
       defconfig:
-        description: "Base defconfig (from arch/arm64/configs)"
+        description: "MTK overlay defconfig merged on top of the base"
         required: true
         default: "mgk_64_k510_defconfig"
+      lto:
+        description: "LTO mode (stock = full LTO + CFI, slow; thin = faster; none = fastest, also drops CFI)"
+        required: true
+        type: choice
+        default: "thin"
+        options: [thin, none, full]
       device:
         description: "Device suffix used by Motorola ext_config fragments"
         required: true
@@ -90,6 +100,7 @@ jobs:
       - name: Build
         working-directory: src
         run: |
+          set -o pipefail
           export PATH="$GITHUB_WORKSPACE/clang/bin:$PATH"
           export KBUILD_BUILD_USER=builder KBUILD_BUILD_HOST=github
           export KBUILD_BUILD_TIMESTAMP="Thu Jan 1 00:00:00 UTC 2026"
@@ -102,10 +113,12 @@ jobs:
             "CC=ccache clang"
             "KCFLAGS=-D__ANDROID_COMMON_KERNEL__")
 
-          # Base defconfig + Motorola fragments
-          make "${MAKEARGS[@]}" "${{ inputs.defconfig }}"
+          # GKI base + MTK overlay defconfig + Motorola fragments (same layering as the stock build)
+          make "${MAKEARGS[@]}" "${{ inputs.base_defconfig }}"
           EXT=arch/arm64/configs/ext_config
-          FRAGS=("$EXT/moto-mgk_64_k510.config" "$EXT/moto-mgk_64_k510-${{ inputs.device }}.config")
+          FRAGS=("arch/arm64/configs/${{ inputs.defconfig }}"
+                 "$EXT/moto-mgk_64_k510.config"
+                 "$EXT/moto-mgk_64_k510-${{ inputs.device }}.config")
           if [ "${{ inputs.build_type }}" != "none" ]; then
             T="${{ inputs.build_type }}"
             FRAGS+=("$EXT/$T-mgk_64_k510.config" "$EXT/$T-mgk_64_k510-${{ inputs.device }}.config")
@@ -114,16 +127,21 @@ jobs:
           for f in "${FRAGS[@]}"; do
             if [ -f "$f" ]; then EXISTING+=("$f"); echo "merging $f"; else echo "skip (missing) $f"; fi
           done
-          scripts/kconfig/merge_config.sh -m -O out out/.config "${EXISTING[@]}"
-          make "${MAKEARGS[@]}" olddefconfig
+          scripts/kconfig/merge_config.sh -m -O out out/.config "${EXISTING[@]}" > merge.log 2>&1 || { cat merge.log; exit 1; }
+          tail -3 merge.log
+
+          # LTO selection
+          case "${{ inputs.lto }}" in
+            thin) scripts/config --file out/.config -d LTO_CLANG_FULL -e LTO_CLANG_THIN ;;
+            none) scripts/config --file out/.config -d LTO_CLANG_FULL -d LTO_CLANG_THIN -d CFI_CLANG -e LTO_NONE ;;
+            full) ;;
+          esac
+          make "${MAKEARGS[@]}" olddefconfig > olddefconfig.log 2>&1
+          grep -E "^CONFIG_(MODULES|LTO_|CFI_CLANG)" out/.config
 
           make "${MAKEARGS[@]}" -j"$(nproc)" Image.gz modules 2>&1 | tee build.log
-          # cancunn = MT6855: base platform DTB + per-device overlays
-          make "${MAKEARGS[@]}" -j"$(nproc)" \
-            mediatek/mt6855.dtb \
-            mediatek/mt6855-cancunn-dvt-overlay.dtbo \
-            mediatek/mt6855-cancunn-evb-overlay.dtbo 2>&1 | tee -a build.log \
-            || make "${MAKEARGS[@]}" -j"$(nproc)" dtbs 2>&1 | tee -a build.log || true
+          # Device trees (MT6855); non-fatal so the kernel image is still released
+          make "${MAKEARGS[@]}" -j"$(nproc)" dtbs 2>&1 | tee -a build.log || true
           ccache -s
 
       - name: Package
@@ -136,12 +154,15 @@ jobs:
           cp out/.config ../artifacts/config
           cd ../artifacts && zip -r ../kernel-build.zip .
 
-      - name: Upload build log on failure
+      - name: Upload build logs on failure
         if: failure()
         uses: actions/upload-artifact@v4
         with:
           name: build-log
-          path: src/build.log
+          path: |
+            src/build.log
+            src/merge.log
+            src/olddefconfig.log
 
       - name: Publish build to release
         uses: softprops/action-gh-release@v2
