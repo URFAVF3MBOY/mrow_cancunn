@@ -188,6 +188,41 @@ jobs:
           cp kernelrelease.txt ../artifacts/ 2>/dev/null || true
           cd ../artifacts && zip -r ../kernel-build.zip .
 
+      - name: Make AnyKernel3 zip
+        env:
+          DEVICE: ${{ inputs.device }}
+        run: |
+          git init -q ak3
+          git -C ak3 fetch -q --depth=1 https://github.com/osm0sis/AnyKernel3 41f04bdb4ee30a44e429c2c1131d5e8bb32b15f1
+          git -C ak3 checkout -q FETCH_HEAD
+          (cd ak3 && rm -rf .git .github README.md modules patch ramdisk)
+          KREL="$(cat src/kernelrelease.txt)"
+          cat > ak3/anykernel.sh <<EOF
+          ### AnyKernel3 setup
+          properties() { '
+          kernel.string=$DEVICE $KREL
+          do.devicecheck=1
+          do.modules=0
+          do.systemless=0
+          do.cleanup=1
+          do.cleanuponabort=0
+          device.name1=$DEVICE
+          '; }
+
+          BLOCK=boot
+          IS_SLOT_DEVICE=1
+          RAMDISK_COMPRESSION=auto
+          PATCH_VBMETA_FLAG=auto
+
+          . tools/ak3-core.sh
+
+          split_boot
+          flash_boot
+          EOF
+          cp src/out/arch/arm64/boot/Image ak3/
+          (cd ak3 && zip -qr9 "../AnyKernel3-$DEVICE.zip" .)
+          unzip -tq "AnyKernel3-$DEVICE.zip"
+
       - name: Upload build logs
         if: always()
         uses: actions/upload-artifact@v4
@@ -204,4 +239,6 @@ jobs:
         with:
           tag_name: build-${{ github.run_number }}
           name: Build ${{ github.run_number }}
-          files: kernel-build.zip
+          files: |
+            kernel-build.zip
+            AnyKernel3-${{ inputs.device }}.zip
