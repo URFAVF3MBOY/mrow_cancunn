@@ -1,0 +1,146 @@
+name: Build kernel
+
+on:
+  workflow_dispatch:
+    inputs:
+      defconfig:
+        description: "Base defconfig (from arch/arm64/configs)"
+        required: true
+        default: "mgk_64_k510_defconfig"
+      device:
+        description: "Device suffix used by Motorola ext_config fragments"
+        required: true
+        default: "cancunn"
+      build_type:
+        description: "Extra fragment set on top of moto (none = plain user build)"
+        required: true
+        type: choice
+        default: "none"
+        options: [none, debug, factory]
+      clang_url:
+        description: "Clang tarball URL"
+        required: true
+        default: "https://android.googlesource.com/platform/prebuilts/clang/host/linux-x86/+archive/refs/heads/android12-release/clang-r416183b.tar.gz"
+      release_tag:
+        description: "Release tag holding the source zip"
+        required: true
+        default: "source"
+      source_zip:
+        description: "Source zip asset name"
+        required: true
+        default: "kernel-mtk-MMI-V1UDS35H.26-14-6-2-9.zip"
+
+permissions:
+  contents: write
+
+env:
+  CCACHE_DIR: ${{ github.workspace }}/.ccache
+  CCACHE_MAXSIZE: 5G
+  CCACHE_COMPRESS: "1"
+
+jobs:
+  build:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 360
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Free disk space
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
+          df -h /
+
+      - name: Install dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential bc bison flex libssl-dev libelf-dev libncurses-dev \
+            cpio rsync zip unzip xz-utils lz4 zstd python3 perl git ccache dwarves \
+            gcc-aarch64-linux-gnu gcc-arm-linux-gnueabi device-tree-compiler
+
+      - name: Download source from release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release download "${{ inputs.release_tag }}" \
+            --pattern "${{ inputs.source_zip }}" --repo "${{ github.repository }}"
+          mkdir -p src && unzip -q "${{ inputs.source_zip }}" -d src
+          rm "${{ inputs.source_zip }}"
+          # If the zip has a single top-level folder, descend into it
+          cd src
+          if [ "$(ls | wc -l)" = "1" ] && [ -d "$(ls)" ]; then
+            mv "$(ls)"/* "$(ls)"/.[!.]* . 2>/dev/null || true
+          fi
+          ls
+
+      - name: Get clang
+        run: |
+          mkdir -p clang && cd clang
+          curl -L --retry 3 "${{ inputs.clang_url }}" | tar xz
+          ./bin/clang --version | head -1
+
+      - name: Restore ccache
+        uses: actions/cache@v4
+        with:
+          path: .ccache
+          key: ccache-${{ inputs.device }}-${{ github.run_id }}
+          restore-keys: |
+            ccache-${{ inputs.device }}-
+
+      - name: Build
+        working-directory: src
+        run: |
+          export PATH="$GITHUB_WORKSPACE/clang/bin:$PATH"
+          export KBUILD_BUILD_USER=builder KBUILD_BUILD_HOST=github
+          export KBUILD_BUILD_TIMESTAMP="Thu Jan 1 00:00:00 UTC 2026"
+          export CCACHE_SLOPPINESS=time_macros,include_file_mtime,include_file_ctime
+          ccache -z
+
+          MAKEARGS=(ARCH=arm64 LLVM=1 LLVM_IAS=1 O=out
+            CROSS_COMPILE=aarch64-linux-gnu-
+            CROSS_COMPILE_COMPAT=arm-linux-gnueabi-
+            "CC=ccache clang"
+            "KCFLAGS=-D__ANDROID_COMMON_KERNEL__")
+
+          # Base defconfig + Motorola fragments
+          make "${MAKEARGS[@]}" "${{ inputs.defconfig }}"
+          EXT=arch/arm64/configs/ext_config
+          FRAGS=("$EXT/moto-mgk_64_k510.config" "$EXT/moto-mgk_64_k510-${{ inputs.device }}.config")
+          if [ "${{ inputs.build_type }}" != "none" ]; then
+            T="${{ inputs.build_type }}"
+            FRAGS+=("$EXT/$T-mgk_64_k510.config" "$EXT/$T-mgk_64_k510-${{ inputs.device }}.config")
+          fi
+          EXISTING=()
+          for f in "${FRAGS[@]}"; do
+            if [ -f "$f" ]; then EXISTING+=("$f"); echo "merging $f"; else echo "skip (missing) $f"; fi
+          done
+          scripts/kconfig/merge_config.sh -m -O out out/.config "${EXISTING[@]}"
+          make "${MAKEARGS[@]}" olddefconfig
+
+          make "${MAKEARGS[@]}" -j"$(nproc)" Image.gz modules 2>&1 | tee build.log
+          make "${MAKEARGS[@]}" -j"$(nproc)" dtbs 2>&1 | tee -a build.log || true
+          ccache -s
+
+      - name: Package
+        working-directory: src
+        run: |
+          mkdir -p ../artifacts
+          cp out/arch/arm64/boot/Image* ../artifacts/ 2>/dev/null || true
+          cp out/arch/arm64/boot/dts/mediatek/*.dtb ../artifacts/ 2>/dev/null || true
+          find out -name '*.ko' -exec cp {} ../artifacts/ \; 2>/dev/null || true
+          cp out/.config ../artifacts/config
+          cd ../artifacts && zip -r ../kernel-build.zip .
+
+      - name: Upload build log on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: build-log
+          path: src/build.log
+
+      - name: Publish build to release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: build-${{ github.run_number }}
+          name: Build ${{ github.run_number }}
+          files: kernel-build.zip
