@@ -150,7 +150,7 @@ jobs:
 
           # Extra per-build config switches (e.g. DEVMEM for the WinPE RAM-disk preload)
           if [ -n "$EXTRA_CONFIG" ]; then
-            scripts/config --file out/.config $EXTRA_CONFIG
+            eval "scripts/config --file out/.config $EXTRA_CONFIG"
           fi
 
           # LTO selection
@@ -160,7 +160,7 @@ jobs:
             full) ;;
           esac
           make "${MAKEARGS[@]}" olddefconfig > olddefconfig.log 2>&1
-          grep -E "^CONFIG_(MODULES|LTO_|CFI_CLANG|LOCALVERSION|DEVMEM|STRICT_DEVMEM)" out/.config
+          grep -E "^CONFIG_(MODULES|LTO_|CFI_CLANG|LOCALVERSION|DEVMEM|STRICT_DEVMEM|CMDLINE)" out/.config
 
           KREL="$(make "${MAKEARGS[@]}" -s kernelrelease 2>/dev/null | tail -1)"
           echo "kernelrelease: $KREL"
