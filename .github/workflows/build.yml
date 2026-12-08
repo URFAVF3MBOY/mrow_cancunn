@@ -27,6 +27,10 @@ on:
         type: choice
         default: "none"
         options: [none, debug, factory]
+      extra_config:
+        description: "Extra scripts/config args applied last, e.g. -e DEVMEM -e STRICT_DEVMEM"
+        required: false
+        default: ""
       localversion:
         description: "Suffix appended to uname -r (5.10.240 + this). Empty = keep whatever the config has"
         required: false
@@ -105,6 +109,7 @@ jobs:
         working-directory: src
         env:
           LOCALVERSION_IN: ${{ inputs.localversion }}
+          EXTRA_CONFIG: ${{ inputs.extra_config }}
         run: |
           set -o pipefail
           export PATH="$GITHUB_WORKSPACE/clang/bin:$PATH"
@@ -143,6 +148,11 @@ jobs:
             scripts/config --file out/.config --set-str LOCALVERSION "$LOCALVERSION_IN" -d LOCALVERSION_AUTO
           fi
 
+          # Extra per-build config switches (e.g. DEVMEM for the WinPE RAM-disk preload)
+          if [ -n "$EXTRA_CONFIG" ]; then
+            scripts/config --file out/.config $EXTRA_CONFIG
+          fi
+
           # LTO selection
           case "${{ inputs.lto }}" in
             thin) scripts/config --file out/.config -d LTO_CLANG_FULL -e LTO_CLANG_THIN ;;
@@ -150,7 +160,7 @@ jobs:
             full) ;;
           esac
           make "${MAKEARGS[@]}" olddefconfig > olddefconfig.log 2>&1
-          grep -E "^CONFIG_(MODULES|LTO_|CFI_CLANG|LOCALVERSION)" out/.config
+          grep -E "^CONFIG_(MODULES|LTO_|CFI_CLANG|LOCALVERSION|DEVMEM|STRICT_DEVMEM)" out/.config
 
           KREL="$(make "${MAKEARGS[@]}" -s kernelrelease 2>/dev/null | tail -1)"
           echo "kernelrelease: $KREL"
