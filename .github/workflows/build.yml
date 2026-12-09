@@ -91,6 +91,15 @@ jobs:
           fi
           ls
 
+      - name: Apply patches
+        working-directory: src
+        run: |
+          for p in "$GITHUB_WORKSPACE"/patches/*.patch; do
+            [ -e "$p" ] || continue
+            echo "applying $(basename "$p")"
+            patch -p1 --forward --no-backup-if-mismatch < "$p"
+          done
+
       - name: Get clang
         run: |
           mkdir -p clang && cd clang
