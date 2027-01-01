@@ -1,0 +1,99 @@
+--- a/drivers/power/supply/mt6375-charger.c
++++ b/drivers/power/supply/mt6375-charger.c
+@@ -2968,6 +2968,57 @@
+ }
+ static const DEVICE_ATTR_WO(shipping_mode);
+ 
++/*
++ * mrow: manual VBUS-source trigger, separate from everything the
++ * normal typec/charger-manager stack does automatically.
++ *
++ * This is step 2 of the forced-host-stick hack (step 1 is
++ * MROW_FORCE_CC_RD in tcpc_mt6375.c, which makes this port always
++ * present Rd on CC). Deliberately NOT wired to any CC/attach event --
++ * you flip it by hand over sysfs, only after confirming step 1 alone
++ * lets the stick enumerate your gadget against its own/externally
++ * supplied power. Always pinned to the lowest OTG current limit this
++ * chip supports (500 mA) so a wiring problem trips current limiting
++ * instead of cooking the PMIC.
++ *
++ * echo 1 > .../mrow_force_otg_vbus   # turn VBUS on, 500mA limit
++ * echo 0 > .../mrow_force_otg_vbus   # turn it back off
++ * cat      .../mrow_force_otg_vbus   # 1 = currently enabled
++ */
++static ssize_t mrow_force_otg_vbus_show(struct device *dev,
++					struct device_attribute *attr,
++					char *buf)
++{
++	struct mt6375_chg_data *ddata = dev_get_drvdata(dev);
++	bool en = false;
++
++	if (ddata->rdev && ddata->rdev->desc && ddata->rdev->desc->ops &&
++	    ddata->rdev->desc->ops->is_enabled)
++		en = ddata->rdev->desc->ops->is_enabled(ddata->rdev) > 0;
++
++	return scnprintf(buf, PAGE_SIZE, "%d\n", en);
++}
++
++static ssize_t mrow_force_otg_vbus_store(struct device *dev,
++					 struct device_attribute *attr,
++					 const char *buf, size_t count)
++{
++	int ret;
++	unsigned long en;
++	struct mt6375_chg_data *ddata = dev_get_drvdata(dev);
++
++	ret = kstrtoul(buf, 0, &en);
++	if (ret < 0)
++		return ret;
++
++	if (en) {
++		ret = mt6375_set_otg_cc(ddata->chgdev, 500000);
++		if (ret < 0) {
++			dev_err(dev, "mrow: failed to set otg cc floor (%d)\n",
++				ret);
++			return ret;
++		}
++		ret = mt6375_enable_otg(ddata->chgdev, true);
++		dev_info(dev, "mrow: force_otg_vbus: ON @ 500mA (ret=%d)\n",
++			 ret);
++	} else {
++		ret = mt6375_enable_otg(ddata->chgdev, false);
++		dev_info(dev, "mrow: force_otg_vbus: OFF (ret=%d)\n", ret);
++	}
++	return ret < 0 ? ret : count;
++}
++static const DEVICE_ATTR_RW(mrow_force_otg_vbus);
++
+ static int mt6375_chg_init_chgdev(struct mt6375_chg_data *ddata)
+ {
+ 	struct mt6375_chg_platform_data *pdata = dev_get_platdata(ddata->dev);
+@@ -3069,6 +3120,13 @@
+ 		goto out_attr;
+ 	}
+ 
++	ret = device_create_file(dev, &dev_attr_mrow_force_otg_vbus);
++	if (ret < 0) {
++		dev_err(dev, "mrow: failed to create force_otg_vbus attr\n");
++		goto out_chgdev;
++	}
++
+ 	ret = mt6375_chg_init_irq(ddata);
+ 	if (ret < 0) {
+ 		dev_err(dev, "failed to init irq\n");
+@@ -3078,6 +3136,7 @@
+ 	mt_dbg(dev, "successfully\n");
+ 	return 0;
+ out_chgdev:
++	device_remove_file(ddata->dev, &dev_attr_mrow_force_otg_vbus);
+ 	charger_device_unregister(ddata->chgdev);
+ out_attr:
+ 	device_remove_file(ddata->dev, &dev_attr_shipping_mode);
+@@ -3101,6 +3160,7 @@
+ 		cancel_delayed_work_sync(&ddata->psy_dwork);
+ #endif
+ 		charger_device_unregister(ddata->chgdev);
++		device_remove_file(ddata->dev, &dev_attr_mrow_force_otg_vbus);
+ 		device_remove_file(ddata->dev, &dev_attr_shipping_mode);
+ 		destroy_workqueue(ddata->wq);
+ 		mutex_destroy(&ddata->hm_lock);
