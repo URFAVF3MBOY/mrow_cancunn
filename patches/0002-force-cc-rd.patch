@@ -1,6 +1,7 @@
 --- a/drivers/misc/mediatek/typec/tcpc/tcpc_mt6375.c
 +++ b/drivers/misc/mediatek/typec/tcpc/tcpc_mt6375.c
-@@ -22,6 +22,15 @@
+@@ -21,6 +21,16 @@
+ #include "inc/tcpci_core.h"
  #include "inc/std_tcpci_v10.h"
  
 +/*
@@ -16,7 +17,8 @@
  #define MT6375_INFO_EN	1
  #define MT6375_DBGINFO_EN	1
  #define MT6375_WD1_EN	1
-@@ -1858,6 +1867,23 @@
+@@ -1857,6 +1867,29 @@
+ 
  	MT6375_INFO("%s %d\n", __func__, pull);
  	pull = TYPEC_CC_PULL_GET_RES(pull);
 +
