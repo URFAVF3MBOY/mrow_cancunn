@@ -1,0 +1,47 @@
+--- a/drivers/misc/mediatek/typec/tcpc/tcpc_mt6375.c
++++ b/drivers/misc/mediatek/typec/tcpc/tcpc_mt6375.c
+@@ -22,6 +22,15 @@
+ #include "inc/std_tcpci_v10.h"
+ 
++/*
++ * mrow: step 1 of the forced-host-stick hack.
++ * 1 = always present Rd on CC (never Rp), regardless of what the
++ *     typec core's state machine decides. VBUS and data role are
++ *     UNTOUCHED by this flag -- it only lies about CC termination.
++ * 0 = stock behavior.
++ * Flip this back to 0 to return to normal CC behavior.
++ */
++#define MROW_FORCE_CC_RD	1
++
+ #define MT6375_INFO_EN	1
+ #define MT6375_DBGINFO_EN	1
+ #define MT6375_WD1_EN	1
+@@ -1858,6 +1867,23 @@
+ 	MT6375_INFO("%s %d\n", __func__, pull);
+ 	pull = TYPEC_CC_PULL_GET_RES(pull);
++
++#if MROW_FORCE_CC_RD
++	/*
++	 * Unconditionally override whatever the typec core asked for
++	 * (Rp-as-source, Rd-as-sink, or DRP autonomous toggle) and
++	 * present Rd on both CC1/CC2 via the explicit (non-toggling)
++	 * path -- same register write the UFP-only init path already
++	 * does at sw-reset, just forced every time set_cc is called.
++	 *
++	 * The port will never assert Rp, so any partner doing Rp
++	 * detection will always see us as a sink/device, even if the
++	 * typec core above thinks it should be hosting.
++	 *
++	 * Deliberately does NOT touch VBUS direction or data role --
++	 * that is a separate, not-yet-written patch to the charger
++	 * driver. Validate this half alone first, with the other
++	 * device wall/self-powered, before going near VBUS.
++	 */
++	pr_info("mrow: force_cc_rd: overriding pull -> CC_RD\n");
++	rp_lvl = 0;
++	pull = TYPEC_CC_RD;
++#endif
++
+ 	if (pull == TYPEC_CC_DRP) {
+ 		if (tcpc->tcpc_flags & TCPC_FLAGS_FLOATING_GROUND) {
+ 			ret = mt6375_is_floating_ground_enabled(ddata, &en);
