@@ -1,0 +1,81 @@
+name: Probe kernel source
+
+on:
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: "Release tag holding the source zip"
+        required: true
+        default: "source"
+      source_zip:
+        description: "Source zip asset name"
+        required: true
+        default: "kernel-mtk-MMI-V1UDS35H.26-14-6-2-9.zip"
+
+permissions:
+  contents: write
+
+jobs:
+  probe:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Download source from release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release download "${{ inputs.release_tag }}" \
+            --pattern "${{ inputs.source_zip }}" --repo "${{ github.repository }}"
+          mkdir -p src && unzip -q "${{ inputs.source_zip }}" -d src
+          rm "${{ inputs.source_zip }}"
+          cd src
+          if [ "$(ls | wc -l)" = "1" ] && [ -d "$(ls)" ]; then
+            mv "$(ls)"/* "$(ls)"/.[!.]* . 2>/dev/null || true
+          fi
+
+      - name: Locate TCPC / PMIC-OTG / board DT files
+        working-directory: src
+        run: |
+          OUT="$GITHUB_WORKSPACE/probe-out"
+          mkdir -p "$OUT"
+
+          echo "== TCPC (mt6375/tcpci) ==" | tee "$OUT/00-summary.txt"
+          find . \( -iname '*tcpc*mt6375*' -o -iname '*tcpci*mt6375*' -o -ipath '*typec*mt6375*' \) \
+            2>/dev/null | tee -a "$OUT/00-summary.txt"
+
+          echo "== PMIC / charger OTG boost ==" | tee -a "$OUT/00-summary.txt"
+          find . \( -iname '*otg*' -a -ipath '*charger*' \) -o -iname '*mt6375*charger*' \
+            2>/dev/null | tee -a "$OUT/00-summary.txt"
+
+          echo "== Board DT (cancunn) ==" | tee -a "$OUT/00-summary.txt"
+          find . \( -iname '*cancunn*.dts' -o -iname '*cancunn*.dtsi' \) \
+            2>/dev/null | tee -a "$OUT/00-summary.txt"
+
+          echo "== Broader fallback: any mt6375 reference ==" | tee -a "$OUT/00-summary.txt"
+          grep -rl --include='*.c' --include='*.h' --include='*.dts' --include='*.dtsi' \
+            -i 'mt6375' . 2>/dev/null | tee -a "$OUT/00-summary.txt"
+
+          echo "== Broader fallback: any tcpc/typec driver dir ==" | tee -a "$OUT/00-summary.txt"
+          find . -type d \( -iname '*tcpc*' -o -iname '*typec*' \) 2>/dev/null | tee -a "$OUT/00-summary.txt"
+
+          # Copy every matched file's content into the artifact too, not just paths
+          mkdir -p "$OUT/files"
+          MATCHES="$(find . \( -iname '*tcpc*mt6375*' -o -iname '*tcpci*mt6375*' \
+                       -o \( -iname '*otg*' -a -ipath '*charger*' \) \
+                       -o -iname '*mt6375*charger*' \
+                       -o -iname '*cancunn*.dts' -o -iname '*cancunn*.dtsi' \) 2>/dev/null)"
+          for f in $MATCHES; do
+            rel="${f#./}"
+            mkdir -p "$OUT/files/$(dirname "$rel")"
+            cp "$f" "$OUT/files/$rel" 2>/dev/null || true
+          done
+
+          cat "$OUT/00-summary.txt"
+
+      - name: Upload probe results
+        uses: actions/upload-artifact@v4
+        with:
+          name: probe-results
+          path: probe-out
