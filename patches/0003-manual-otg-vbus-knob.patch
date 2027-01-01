@@ -1,6 +1,6 @@
 --- a/drivers/power/supply/mt6375-charger.c
 +++ b/drivers/power/supply/mt6375-charger.c
-@@ -2968,6 +2968,57 @@
+@@ -2970,6 +2970,67 @@
  }
  static const DEVICE_ATTR_WO(shipping_mode);
  
@@ -65,10 +65,10 @@
 +}
 +static const DEVICE_ATTR_RW(mrow_force_otg_vbus);
 +
- static int mt6375_chg_init_chgdev(struct mt6375_chg_data *ddata)
+ static int mt6375_chg_probe(struct platform_device *pdev)
  {
- 	struct mt6375_chg_platform_data *pdata = dev_get_platdata(ddata->dev);
-@@ -3069,6 +3120,13 @@
+ 	int i, ret;
+@@ -3069,14 +3130,22 @@
  		goto out_attr;
  	}
  
@@ -81,15 +81,18 @@
  	ret = mt6375_chg_init_irq(ddata);
  	if (ret < 0) {
  		dev_err(dev, "failed to init irq\n");
-@@ -3078,6 +3136,7 @@
+-		goto out_chgdev;
++		goto out_attr2;
+ 	}
+ 	mt6375_chg_pwr_rdy_process(ddata);
  	mt_dbg(dev, "successfully\n");
  	return 0;
- out_chgdev:
++out_attr2:
 +	device_remove_file(ddata->dev, &dev_attr_mrow_force_otg_vbus);
+ out_chgdev:
  	charger_device_unregister(ddata->chgdev);
  out_attr:
- 	device_remove_file(ddata->dev, &dev_attr_shipping_mode);
-@@ -3101,6 +3160,7 @@
+@@ -3101,6 +3170,7 @@
  		cancel_delayed_work_sync(&ddata->psy_dwork);
  #endif
  		charger_device_unregister(ddata->chgdev);
