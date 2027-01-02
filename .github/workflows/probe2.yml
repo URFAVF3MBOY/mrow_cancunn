@@ -1,0 +1,74 @@
+name: Probe kernel Kconfig deps
+
+on:
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: "Release tag holding the source zip"
+        required: true
+        default: "source"
+      source_zip:
+        description: "Source zip asset name"
+        required: true
+        default: "kernel-mtk-MMI-V1UDS35H.26-14-6-2-9.zip"
+
+permissions:
+  contents: write
+
+jobs:
+  probe:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Download source from release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release download "${{ inputs.release_tag }}" \
+            --pattern "${{ inputs.source_zip }}" --repo "${{ github.repository }}"
+          mkdir -p src && unzip -q "${{ inputs.source_zip }}" -d src
+          rm "${{ inputs.source_zip }}"
+          cd src
+          if [ "$(ls | wc -l)" = "1" ] && [ -d "$(ls)" ]; then
+            mv "$(ls)"/* "$(ls)"/.[!.]* . 2>/dev/null || true
+          fi
+
+      - name: Extract Kconfig stanzas for the MT6375 family
+        working-directory: src
+        run: |
+          OUT="$GITHUB_WORKSPACE/probe2-out"
+          mkdir -p "$OUT"
+
+          SYMS="MFD_MT6375 TCPC_MT6375 CHARGER_MT6375 GAUGE_MT6375 MEDIATEK_MT6375_ADC MEDIATEK_MT6375_AUXADC MT6375_DBG MOTO_CHARGER_MT6375_SUPPORT"
+
+          {
+            echo "== Every Kconfig file defining any of: $SYMS =="
+            for s in $SYMS; do
+              grep -rl "config $s" --include='Kconfig' . 2>/dev/null
+            done | sort -u
+            echo
+            echo "== Full stanza for each (config line through the next blank line) =="
+            for s in $SYMS; do
+              echo "---- config $s ----"
+              for f in $(grep -rl "config $s\b" --include='Kconfig' . 2>/dev/null); do
+                echo "[$f]"
+                awk -v sym="$s" '
+                  $0 ~ "^config " sym "$" {p=1}
+                  p {print}
+                  p && /^$/ {exit}
+                ' "$f"
+                echo
+              done
+            done
+            echo "== obj-\$(CONFIG_...) Makefile lines referencing these files =="
+            grep -rn "tcpc_mt6375\|mt6375-charger\|mt6375_charger\|mt6375-gauge\|mt6375_gauge\|mt6375-adc\|mt6375_adc\|mt6375-auxadc\|mt6375_auxadc\|mfd.*mt6375\|mt6375.*mfd" \
+              --include='Makefile' . 2>/dev/null
+          } | tee "$OUT/00-kconfig-deps.txt"
+
+      - name: Upload probe results
+        uses: actions/upload-artifact@v4
+        with:
+          name: probe2-results
+          path: probe2-out
