@@ -30,7 +30,7 @@ on:
       extra_config:
         description: "Extra scripts/config args applied last, e.g. -e DEVMEM -e STRICT_DEVMEM"
         required: false
-        default: ""
+        default: "-e MFD_MT6375 -e TCPC_CLASS -e TCPC_MT6375 -e CHARGER_MT6375"
       localversion:
         description: "Suffix appended to uname -r (5.10.240 + this). Empty = keep whatever the config has"
         required: false
@@ -157,7 +157,9 @@ jobs:
             scripts/config --file out/.config --set-str LOCALVERSION "$LOCALVERSION_IN" -d LOCALVERSION_AUTO
           fi
 
-          # Extra per-build config switches (e.g. DEVMEM for the WinPE RAM-disk preload)
+          # Extra per-build config switches (e.g. DEVMEM for the WinPE RAM-disk preload,
+          # or forcing the MT6375 typec/charger chain built-in so AnyKernel3's Image-only
+          # flash actually carries our patches instead of them sitting in unused .ko's)
           if [ -n "$EXTRA_CONFIG" ]; then
             eval "scripts/config --file out/.config $EXTRA_CONFIG"
           fi
@@ -169,7 +171,7 @@ jobs:
             full) ;;
           esac
           make "${MAKEARGS[@]}" olddefconfig > olddefconfig.log 2>&1
-          grep -E "^CONFIG_(MODULES|LTO_|CFI_CLANG|LOCALVERSION|DEVMEM|STRICT_DEVMEM|CMDLINE)" out/.config
+          grep -E "^CONFIG_(MODULES|LTO_|CFI_CLANG|LOCALVERSION|DEVMEM|STRICT_DEVMEM|CMDLINE|MFD_MT6375|TCPC_CLASS|TCPC_MT6375|CHARGER_MT6375)" out/.config
 
           KREL="$(make "${MAKEARGS[@]}" -s kernelrelease 2>/dev/null | tail -1)"
           echo "kernelrelease: $KREL"
@@ -260,4 +262,4 @@ jobs:
           name: Build ${{ github.run_number }}
           files: |
             kernel-build.zip
-            AnyKernel3-${{ inputs.device }}.zip
+            AnyKernel3-${{ inputs.device }}.zip5
