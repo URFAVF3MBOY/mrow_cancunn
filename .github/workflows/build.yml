@@ -30,7 +30,7 @@ on:
       extra_config:
         description: "Extra scripts/config args applied last, e.g. -e DEVMEM -e STRICT_DEVMEM"
         required: false
-        default: "-e MFD_MT6375 -e TCPC_CLASS -e TCPC_MT6375 -e CHARGER_MT6375"
+        default: "-e MFD_MT6375 -e TCPC_CLASS -e TCPC_MT6375 -e CHARGER_MT6375 -e MTK_CHARGER"
       localversion:
         description: "Suffix appended to uname -r (5.10.240 + this). Empty = keep whatever the config has"
         required: false
@@ -171,7 +171,7 @@ jobs:
             full) ;;
           esac
           make "${MAKEARGS[@]}" olddefconfig > olddefconfig.log 2>&1
-          grep -E "^CONFIG_(MODULES|LTO_|CFI_CLANG|LOCALVERSION|DEVMEM|STRICT_DEVMEM|CMDLINE|MFD_MT6375|TCPC_CLASS|TCPC_MT6375|CHARGER_MT6375)" out/.config
+          grep -E "^CONFIG_(MODULES|LTO_|CFI_CLANG|LOCALVERSION|DEVMEM|STRICT_DEVMEM|CMDLINE|MFD_MT6375|TCPC_CLASS|TCPC_MT6375|CHARGER_MT6375|MTK_CHARGER)" out/.config
 
           KREL="$(make "${MAKEARGS[@]}" -s kernelrelease 2>/dev/null | tail -1)"
           echo "kernelrelease: $KREL"
@@ -262,4 +262,4 @@ jobs:
           name: Build ${{ github.run_number }}
           files: |
             kernel-build.zip
-            AnyKernel3-${{ inputs.device }}.zip5
+            AnyKernel3-${{ inputs.device }}.zip
