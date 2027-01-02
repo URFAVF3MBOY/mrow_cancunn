@@ -1,0 +1,86 @@
+name: Probe charger_class Kconfig deps
+
+on:
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: "Release tag holding the source zip"
+        required: true
+        default: "source"
+      source_zip:
+        description: "Source zip asset name"
+        required: true
+        default: "kernel-mtk-MMI-V1UDS35H.26-14-6-2-9.zip"
+
+permissions:
+  contents: write
+
+jobs:
+  probe:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Download source from release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release download "${{ inputs.release_tag }}" \
+            --pattern "${{ inputs.source_zip }}" --repo "${{ github.repository }}"
+          mkdir -p src && unzip -q "${{ inputs.source_zip }}" -d src
+          rm "${{ inputs.source_zip }}"
+          cd src
+          if [ "$(ls | wc -l)" = "1" ] && [ -d "$(ls)" ]; then
+            mv "$(ls)"/* "$(ls)"/.[!.]* . 2>/dev/null || true
+          fi
+
+      - name: Find charger_class Kconfig symbol and full chain
+        working-directory: src
+        run: |
+          OUT="$GITHUB_WORKSPACE/probe3-out"
+          mkdir -p "$OUT"
+
+          {
+            echo "== Makefile line(s) building charger_class.o =="
+            grep -rn "charger_class" --include='Makefile' . 2>/dev/null
+
+            echo
+            echo "== Makefile line(s) building rt_pd_manager.o =="
+            grep -rn "rt_pd_manager" --include='Makefile' . 2>/dev/null
+
+            echo
+            echo "== Grep every Kconfig 'config' stanza whose name contains CHARGER_CLASS =="
+            grep -rn "^config.*CHARGER_CLASS" --include='Kconfig' . 2>/dev/null
+
+            echo
+            echo "== Full stanza for every config matching CHARGER_CLASS or TCPC_CLASS =="
+            for sym in CHARGER_CLASS TCPC_CLASS; do
+              echo "---- config $sym ----"
+              for f in $(grep -rl "config $sym\b" --include='Kconfig' . 2>/dev/null); do
+                echo "[$f]"
+                awk -v sym="$sym" '
+                  $0 ~ "^config " sym "$" {p=1}
+                  p {print}
+                  p && /^$/ {exit}
+                ' "$f"
+                echo
+              done
+            done
+
+            echo
+            echo "== Symbols charger_class.c exports (EXPORT_SYMBOL) =="
+            CC_FILE=$(find . -iname 'charger_class.c' | head -1)
+            echo "file: $CC_FILE"
+            grep -n "EXPORT_SYMBOL" "$CC_FILE" 2>/dev/null | grep -E "get_charger_by_name|charger_device_register|charger_device_unregister|charger_dev_notify|charger_dev_enable_discharge"
+
+            echo
+            echo "== Current .config state if present (sometimes shipped) =="
+            find . -maxdepth 1 -iname ".config" -o -iname "*_defconfig" | head -5
+          } | tee "$OUT/00-charger-class-deps.txt"
+
+      - name: Upload probe results
+        uses: actions/upload-artifact@v4
+        with:
+          name: probe3-results
+          path: probe3-out
